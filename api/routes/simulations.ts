@@ -1,11 +1,12 @@
 import { Router, Request, Response } from 'express';
 import { createStore } from '../storage/fileStore.js';
 import { runMonteCarloSimulation } from '../../shared/monteCarlo.js';
-import type { SimulationResult, Variable, RunSimulationDto, Project } from '../../shared/types.js';
+import type { SimulationResult, Variable, VariableCorrelation, RunSimulationDto, Project } from '../../shared/types.js';
 
 const router = Router();
 const simulationsStore = createStore<SimulationResult>('simulations');
 const variablesStore = createStore<Variable>('variables');
+const correlationsStore = createStore<VariableCorrelation>('correlations');
 const projectsStore = createStore<Project>('projects');
 
 router.get('/project/:projectId', (req: Request, res: Response) => {
@@ -39,6 +40,8 @@ router.post('/project/:projectId', (req: Request, res: Response) => {
     return;
   }
 
+  const correlations = correlationsStore.filter(c => c.projectId === projectId);
+
   const dto = req.body as RunSimulationDto;
   const iterations = Math.max(100, Math.min(100000, Number(dto.iterations) || 10000));
   const threshold = Number(dto.threshold) ?? 0;
@@ -48,6 +51,7 @@ router.post('/project/:projectId', (req: Request, res: Response) => {
       iterations,
       threshold,
       runName: dto.runName,
+      correlations,
     });
 
     projectsStore.update(projectId, { updatedAt: new Date().toISOString() });

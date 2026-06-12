@@ -1,19 +1,21 @@
 import { Router, Request, Response } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import { createStore } from '../storage/fileStore.js';
-import type { Project, Variable, ProjectWithVariables, CreateProjectDto, UpdateProjectDto, CreateVariableDto } from '../../shared/types.js';
+import type { Project, Variable, VariableCorrelation, ProjectWithVariables, CreateProjectDto, UpdateProjectDto, CreateVariableDto } from '../../shared/types.js';
 
 const router = Router();
 const projectsStore = createStore<Project>('projects');
 const variablesStore = createStore<Variable>('variables');
 const simulationsStore = createStore<{ id: string; projectId: string }>('simulations');
 const comparisonsStore = createStore<{ id: string; projectId: string }>('comparisons');
+const correlationsStore = createStore<VariableCorrelation>('correlations');
 
 function getProjectWithVariables(projectId: string): ProjectWithVariables | null {
   const project = projectsStore.getById(projectId);
   if (!project) return null;
   const variables = variablesStore.filter(v => v.projectId === projectId);
-  return { ...project, variables };
+  const correlations = correlationsStore.filter(c => c.projectId === projectId);
+  return { ...project, variables, correlations };
 }
 
 router.get('/', (_req: Request, res: Response) => {
@@ -98,6 +100,7 @@ router.delete('/:id', (req: Request, res: Response) => {
   variablesStore.deleteMany(v => v.projectId === projectId);
   simulationsStore.deleteMany(s => s.projectId === projectId);
   comparisonsStore.deleteMany(c => c.projectId === projectId);
+  correlationsStore.deleteMany(c => c.projectId === projectId);
   projectsStore.delete(projectId);
 
   res.json({ success: true });

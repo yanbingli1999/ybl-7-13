@@ -1,9 +1,10 @@
 import { Router, Request, Response } from 'express';
 import { createStore } from '../storage/fileStore.js';
-import type { Variable, UpdateVariableDto } from '../../shared/types.js';
+import type { Variable, VariableCorrelation, UpdateVariableDto } from '../../shared/types.js';
 
 const router = Router();
 const variablesStore = createStore<Variable>('variables');
+const correlationsStore = createStore<VariableCorrelation>('correlations');
 const projectsStore = createStore<{ id: string; updatedAt?: string }>('projects');
 
 router.put('/:id', (req: Request, res: Response) => {
@@ -60,6 +61,7 @@ router.delete('/:id', (req: Request, res: Response) => {
 
   const projectId = existing.projectId;
   variablesStore.delete(req.params.id);
+  correlationsStore.deleteMany(c => c.variableIdA === req.params.id || c.variableIdB === req.params.id);
   projectsStore.update(projectId, { updatedAt: new Date().toISOString() });
 
   res.json({ success: true });

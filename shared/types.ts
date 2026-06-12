@@ -1,5 +1,7 @@
 export type VariableType = 'cost' | 'duration' | 'revenue' | 'custom';
 
+export type CorrelationType = 'positive' | 'negative' | 'none';
+
 export interface Variable {
   id: string;
   projectId: string;
@@ -13,6 +15,16 @@ export interface Variable {
   createdAt: string;
 }
 
+export interface VariableCorrelation {
+  id: string;
+  projectId: string;
+  variableIdA: string;
+  variableIdB: string;
+  coefficient: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -23,6 +35,7 @@ export interface Project {
 
 export interface ProjectWithVariables extends Project {
   variables: Variable[];
+  correlations: VariableCorrelation[];
 }
 
 export interface Percentiles {
@@ -48,6 +61,19 @@ export interface SensitivityItem {
   variableName: string;
   correlation: number;
   contribution: number;
+  linkedVariableIds?: string[];
+  jointContribution?: number;
+}
+
+export interface CorrelationPairImpact {
+  variableIdA: string;
+  variableIdB: string;
+  variableNameA: string;
+  variableNameB: string;
+  targetCorrelation: number;
+  actualCorrelation: number;
+  jointContribution: number;
+  isStrong: boolean;
 }
 
 export interface SimulationResult {
@@ -67,6 +93,9 @@ export interface SimulationResult {
   threshold: number;
   histogram: Histogram;
   sensitivity: SensitivityItem[];
+  correlationImpacts?: CorrelationPairImpact[];
+  independentStdDev?: number;
+  correlationAmplificationFactor?: number;
   samples?: number[];
   variableSamples?: Record<string, number[]>;
 }
@@ -107,6 +136,16 @@ export interface UpdateVariableDto {
   mostLikely?: number;
   weight?: number;
   unit?: string;
+}
+
+export interface CreateCorrelationDto {
+  variableIdA: string;
+  variableIdB: string;
+  coefficient: number;
+}
+
+export interface UpdateCorrelationDto {
+  coefficient?: number;
 }
 
 export interface RunSimulationDto {

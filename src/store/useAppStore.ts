@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Project, ProjectWithVariables, Variable, SimulationResult } from '../../shared/types.js';
+import type { Project, ProjectWithVariables, Variable, SimulationResult, VariableCorrelation } from '../../shared/types.js';
 
 interface AppState {
   projects: Array<Project & { variableCount: number; simulationCount: number; lastSimulationAt: string | null }>;
@@ -15,6 +15,9 @@ interface AppState {
   addVariable: (v: Variable) => void;
   updateVariable: (v: Variable) => void;
   removeVariable: (id: string) => void;
+  addCorrelation: (c: VariableCorrelation) => void;
+  updateCorrelation: (c: VariableCorrelation) => void;
+  removeCorrelation: (id: string) => void;
   setSimulations: (s: SimulationResult[]) => void;
   setCurrentSimulation: (s: SimulationResult | null) => void;
   addSimulation: (s: SimulationResult) => void;
@@ -45,7 +48,34 @@ export const useAppStore = create<AppState>((set) => ({
   removeVariable: (id) =>
     set((s) => ({
       currentProject: s.currentProject
-        ? { ...s.currentProject, variables: s.currentProject.variables.filter((x) => x.id !== id) }
+        ? {
+            ...s.currentProject,
+            variables: s.currentProject.variables.filter((x) => x.id !== id),
+            correlations: s.currentProject.correlations.filter(
+              (c) => c.variableIdA !== id && c.variableIdB !== id
+            ),
+          }
+        : null,
+    })),
+  addCorrelation: (c) =>
+    set((s) => ({
+      currentProject: s.currentProject
+        ? { ...s.currentProject, correlations: [...s.currentProject.correlations, c] }
+        : null,
+    })),
+  updateCorrelation: (c) =>
+    set((s) => ({
+      currentProject: s.currentProject
+        ? {
+            ...s.currentProject,
+            correlations: s.currentProject.correlations.map((x) => (x.id === c.id ? c : x)),
+          }
+        : null,
+    })),
+  removeCorrelation: (id) =>
+    set((s) => ({
+      currentProject: s.currentProject
+        ? { ...s.currentProject, correlations: s.currentProject.correlations.filter((x) => x.id !== id) }
         : null,
     })),
   setSimulations: (s) => set({ simulations: s, currentSimulation: s[0] || null }),

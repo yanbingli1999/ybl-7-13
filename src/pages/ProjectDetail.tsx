@@ -2,13 +2,14 @@ import { useEffect, useState, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, Plus, Trash2, Play, RefreshCw, BarChart3, AlertTriangle,
-  TrendingUp, Target, Layers, History, GitCompare, Pencil, X, Save,
-  Clock, DollarSign, Calendar, Settings, Info, Sparkles,
+  TrendingUp, Target, Layers, GitCompare, Pencil, X, Save,
+  Clock, DollarSign, Settings, Info, Sparkles,
+  Link2, Grid3X3, List,
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useAppStore } from '@/store/useAppStore';
 import { formatNumber, formatPercentage } from '../../shared/monteCarlo.js';
-import type { VariableType, CreateVariableDto, UpdateVariableDto, SimulationResult } from '../../shared/types.js';
+import type { VariableType, CreateVariableDto, UpdateVariableDto, VariableCorrelation } from '../../shared/types.js';
 import HistogramChart from '@/components/HistogramChart';
 import SensitivityChart from '@/components/SensitivityChart';
 import StatsCards from '@/components/StatsCards';
@@ -25,15 +26,23 @@ const VARIABLE_TYPE_CONFIG: Record<VariableType, { label: string; color: string;
 export default function ProjectDetail() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
-  const { currentProject, simulations, currentSimulation, setCurrentProject, setSimulations, addVariable, updateVariable, removeVariable, addSimulation, removeSimulation, setCurrentSimulation, setLoading, setError } = useAppStore();
+  const { currentProject, simulations, currentSimulation, setCurrentProject, setSimulations, addVariable, updateVariable, removeVariable, addCorrelation, updateCorrelation, removeCorrelation, addSimulation, removeSimulation, setCurrentSimulation, setLoading, setError } = useAppStore();
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [showVarModal, setShowVarModal] = useState(false);
   const [showCompareModal, setShowCompareModal] = useState(false);
+  const [showCorrModal, setShowCorrModal] = useState(false);
+  const [corrViewMode, setCorrViewMode] = useState<'list' | 'matrix'>('list');
   const [running, setRunning] = useState(false);
   const [iterations, setIterations] = useState(10000);
   const [threshold, setThreshold] = useState(0);
   const [runProgress, setRunProgress] = useState(0);
+  const [editingCorrelation, setEditingCorrelation] = useState<VariableCorrelation | null>(null);
+  const [corrForm, setCorrForm] = useState({
+    variableIdA: '',
+    variableIdB: '',
+    coefficient: 0.5,
+  });
 
   const [varForm, setVarForm] = useState<Partial<any>>({
     name: '', type: 'custom' as VariableType, min: '', max: '', mostLikely: '', weight: '', unit: '',
@@ -117,12 +126,95 @@ export default function ProjectDetail() {
   };
 
   const handleDeleteVariable = async (vId: string) => {
-    if (!confirm('删除此变量？')) return;
+    if (!confirm('删除此变量？相关的相关性设置也会被移除。')) return;
     try {
       await api.variables.remove(vId);
       removeVariable(vId);
     } catch (err) {
       alert(err instanceof Error ? err.message : '删除失败');
+    }
+  };
+
+  const openAddCorrelation = () => {
+    setEditingCorrelation(null);
+    if (currentProject && currentProject.variables.length >= 2) {
+      setCorrForm({
+        variableIdA: currentProject.variables[0].id,
+        variableIdB: currentProject.variables[1].id,
+        coefficient: 0.5,
+      });
+    }
+    setShowCorrModal(true);
+  };
+
+  const openEditCorrelation = (corr: VariableCorrelation) => {
+    setEditingCorrelation(corr);
+    setCorrForm({
+      variableIdA: corr.variableIdA,
+      variableIdB: corr.variableIdB,
+      coefficient: corr.coefficient,
+    });
+    setShowCorrModal(true);
+  };
+
+  const handleSaveCorrelation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentProject) return;
+    if (corrForm.variableIdA === corrForm.variableIdB) {
+      alert('请选择两个不同的变量');
+      return;
+    }
+    try {
+      if (editingCorrelation) {
+        const updated = await api.correlations.update(editingCorrelation.id, {
+          coefficient: Number(corrForm.coefficient),
+        });
+        updateCorrelation(updated);
+      } else {
+        const created = await api.correlations.create(id, {
+          variableIdA: corrForm.variableIdA,
+          variableIdB: corrForm.variableIdB,
+          coefficient: Number(corrForm.coefficient),
+        });
+        addCorrelation(created);
+      }
+      setShowCorrModal(false);
+      setEditingCorrelation(null);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : '保存失败');
+    }
+  };
+
+  const handleDeleteCorrelation = async (corrId: string) => {
+    if (!confirm('删除此相关性设置？')) return;
+    try {
+      await api.correlations.remove(corrId);
+      removeCorrelation(corrId);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : '删除失败');
+    }
+  };
+
+  const getCorrelationBetween = (varIdA: string, varIdB: string): VariableCorrelation | undefined => {
+    if (!currentProject) return undefined;
+    return currentProject.correlations.find(
+      c => (c.variableIdA === varIdA && c.variableIdB === varIdB) ||
+           (c.variableIdA === varIdB && c.variableIdB === varIdA)
+    );
+  };
+
+  const handleMatrixCellClick = (varIdA: string, varIdB: string) => {
+    const existing = getCorrelationBetween(varIdA, varIdB);
+    if (existing) {
+      openEditCorrelation(existing);
+    } else {
+      setEditingCorrelation(null);
+      setCorrForm({
+        variableIdA: varIdA,
+        variableIdB: varIdB,
+        coefficient: 0.5,
+      });
+      setShowCorrModal(true);
     }
   };
 
@@ -211,10 +303,36 @@ export default function ProjectDetail() {
                     {currentProject.variables.length}
                   </span>
                 </h2>
-                <button onClick={() => setShowVarModal(true)} className="btn-primary text-sm py-1.5">
-                  <Plus className="w-4 h-4" />
-                  添加变量
-                </button>
+                <div className="flex items-center gap-2">
+                  <div className="flex bg-monte-bg/50 rounded-lg p-0.5 border border-monte-border/50">
+                    <button
+                      onClick={() => setCorrViewMode('list')}
+                      className={`px-2 py-1 rounded text-xs transition-colors ${
+                        corrViewMode === 'list'
+                          ? 'bg-monte-accent/20 text-monte-accent'
+                          : 'text-monte-muted hover:text-white'
+                      }`}
+                      title="列表视图"
+                    >
+                      <List className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => setCorrViewMode('matrix')}
+                      className={`px-2 py-1 rounded text-xs transition-colors ${
+                        corrViewMode === 'matrix'
+                          ? 'bg-monte-accent/20 text-monte-accent'
+                          : 'text-monte-muted hover:text-white'
+                      }`}
+                      title="矩阵视图"
+                    >
+                      <Grid3X3 className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <button onClick={() => setShowVarModal(true)} className="btn-primary text-sm py-1.5">
+                    <Plus className="w-4 h-4" />
+                    添加变量
+                  </button>
+                </div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[700px]">
@@ -321,6 +439,229 @@ export default function ProjectDetail() {
                   </tbody>
                 </table>
               </div>
+            </div>
+
+            <div className="card">
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+                  <Link2 className="w-5 h-5 text-monte-accent" />
+                  变量相关性
+                  <span className="badge bg-monte-accent/20 text-monte-accent border border-monte-accent/30 ml-2">
+                    {currentProject.correlations.length}
+                  </span>
+                </h2>
+                <div className="flex items-center gap-2">
+                  <div className="flex bg-monte-bg/50 rounded-lg p-0.5 border border-monte-border/50">
+                    <button
+                      onClick={() => setCorrViewMode('list')}
+                      className={`px-2 py-1 rounded text-xs transition-colors ${
+                        corrViewMode === 'list'
+                          ? 'bg-monte-accent/20 text-monte-accent'
+                          : 'text-monte-muted hover:text-white'
+                      }`}
+                      title="列表视图"
+                    >
+                      <List className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => setCorrViewMode('matrix')}
+                      className={`px-2 py-1 rounded text-xs transition-colors ${
+                        corrViewMode === 'matrix'
+                          ? 'bg-monte-accent/20 text-monte-accent'
+                          : 'text-monte-muted hover:text-white'
+                      }`}
+                      title="矩阵视图"
+                    >
+                      <Grid3X3 className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <button
+                    onClick={openAddCorrelation}
+                    className="btn-primary text-sm py-1.5"
+                    disabled={currentProject.variables.length < 2}
+                  >
+                    <Plus className="w-4 h-4" />
+                    添加相关
+                  </button>
+                </div>
+              </div>
+
+              {corrViewMode === 'list' ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[500px]">
+                    <thead>
+                      <tr className="border-b border-monte-border">
+                        <th className="th">变量 A</th>
+                        <th className="th">变量 B</th>
+                        <th className="th">相关系数</th>
+                        <th className="th text-right">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-monte-border/50">
+                      {currentProject.correlations.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="td text-center text-monte-muted py-8">
+                            <div className="flex flex-col items-center gap-2">
+                              <Link2 className="w-7 h-7 text-monte-muted/50" />
+                              <p className="text-sm">暂无相关性设置</p>
+                              <p className="text-xs text-monte-muted/70">
+                                变量独立时风险可能被低估，设置相关性更接近现实
+                              </p>
+                            </div>
+                          </td>
+                        </tr>
+                      ) : (
+                        currentProject.correlations.map(corr => {
+                          const varA = currentProject.variables.find(v => v.id === corr.variableIdA);
+                          const varB = currentProject.variables.find(v => v.id === corr.variableIdB);
+                          const isPositive = corr.coefficient >= 0;
+                          const absCoeff = Math.abs(corr.coefficient);
+                          return (
+                            <tr key={corr.id} className="hover:bg-monte-bg/40 transition-colors">
+                              <td className="td">
+                                <span className="text-sm text-white">{varA?.name || corr.variableIdA}</span>
+                              </td>
+                              <td className="td">
+                                <span className="text-sm text-white">{varB?.name || corr.variableIdB}</span>
+                              </td>
+                              <td className="td">
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className={`text-sm font-mono font-bold ${
+                                      isPositive ? 'text-monte-safe' : 'text-monte-danger'
+                                    }`}
+                                  >
+                                    {isPositive ? '+' : ''}{formatNumber(corr.coefficient, 2)}
+                                  </span>
+                                  <div className="flex-1 h-1.5 bg-monte-bg rounded-full overflow-hidden max-w-[80px]">
+                                    <div
+                                      className={`h-full ${
+                                        isPositive ? 'bg-monte-safe' : 'bg-monte-danger'
+                                      }`}
+                                      style={{ width: `${absCoeff * 100}%` }}
+                                    />
+                                  </div>
+                                </div>
+                              </td>
+                              <td className="td text-right whitespace-nowrap">
+                                <div className="inline-flex gap-1">
+                                  <button
+                                    onClick={() => openEditCorrelation(corr)}
+                                    className="p-1.5 rounded-md text-monte-muted hover:text-monte-accent hover:bg-monte-accent/15 transition-colors"
+                                    title="编辑"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    onClick={() => handleDeleteCorrelation(corr.id)}
+                                    className="p-1.5 rounded-md text-monte-muted hover:text-monte-danger hover:bg-monte-danger/15 transition-colors"
+                                    title="删除"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  {currentProject.variables.length < 2 ? (
+                    <div className="text-center py-8 text-monte-muted">
+                      <Link2 className="w-7 h-7 text-monte-muted/50 mx-auto mb-2" />
+                      <p className="text-sm">至少需要 2 个变量才能设置相关性</p>
+                    </div>
+                  ) : (
+                    <table className="w-full border-collapse">
+                      <thead>
+                        <tr>
+                          <th className="p-2 text-xs text-monte-muted font-medium"></th>
+                          {currentProject.variables.map(v => (
+                            <th
+                              key={v.id}
+                              className="p-2 text-xs text-monte-muted font-medium text-center"
+                              style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)', height: '80px' }}
+                            >
+                              {v.name}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {currentProject.variables.map((varA, i) => (
+                          <tr key={varA.id}>
+                            <td className="p-2 text-xs text-white font-medium whitespace-nowrap text-right pr-3">
+                              {varA.name}
+                            </td>
+                            {currentProject.variables.map((varB, j) => {
+                              if (i === j) {
+                                return (
+                                  <td
+                                    key={`${varA.id}-${varB.id}`}
+                                    className="p-2 text-center bg-monte-bg/30 border border-monte-border/30"
+                                  >
+                                    <span className="text-xs font-mono text-monte-muted">1.00</span>
+                                  </td>
+                                );
+                              }
+                              if (j < i) {
+                                const corr = getCorrelationBetween(varA.id, varB.id);
+                                if (corr) {
+                                  const isPositive = corr.coefficient >= 0;
+                                  const absCoeff = Math.abs(corr.coefficient);
+                                  return (
+                                    <td
+                                      key={`${varA.id}-${varB.id}`}
+                                      className="p-1 text-center border border-monte-border/30 cursor-pointer hover:bg-monte-accent/10 transition-colors"
+                                      onClick={() => handleMatrixCellClick(varA.id, varB.id)}
+                                      style={{
+                                        backgroundColor: isPositive
+                                          ? `rgba(16, 185, 129, ${absCoeff * 0.25})`
+                                          : `rgba(239, 68, 68, ${absCoeff * 0.25})`,
+                                      }}
+                                    >
+                                      <span
+                                        className={`text-xs font-mono font-bold ${
+                                          isPositive ? 'text-monte-safe' : 'text-monte-danger'
+                                        }`}
+                                      >
+                                        {isPositive ? '+' : ''}{formatNumber(corr.coefficient, 2)}
+                                      </span>
+                                    </td>
+                                  );
+                                }
+                                return (
+                                  <td
+                                    key={`${varA.id}-${varB.id}`}
+                                    className="p-1 text-center border border-monte-border/30 border-dashed cursor-pointer hover:bg-monte-accent/10 transition-colors"
+                                    onClick={() => handleMatrixCellClick(varA.id, varB.id)}
+                                  >
+                                    <span className="text-xs text-monte-muted/50">—</span>
+                                  </td>
+                                );
+                              }
+                              return (
+                                <td
+                                  key={`${varA.id}-${varB.id}`}
+                                  className="p-1 border border-monte-border/10 bg-monte-bg/20"
+                                />
+                              );
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                  <p className="text-xs text-monte-muted mt-3 flex items-center gap-1">
+                    <Info className="w-3 h-3" />
+                    点击矩阵中的单元格可设置或编辑两个变量的相关性
+                  </p>
+                </div>
+              )}
             </div>
 
             <div className="card border-monte-accent/30 shadow-glow">
@@ -484,38 +825,155 @@ export default function ProjectDetail() {
                   </div>
 
                   <StatsCards sim={currentSimulation} />
+
+                  {currentSimulation.correlationAmplificationFactor && currentSimulation.correlationAmplificationFactor > 1.05 && (
+                    <div className="mt-4 p-3 rounded-lg bg-monte-warn/10 border border-monte-warn/30 flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-monte-warn flex-shrink-0 mt-0.5" />
+                      <div>
+                        <div className="text-sm font-medium text-monte-warn">
+                          风险被放大 {formatNumber((currentSimulation.correlationAmplificationFactor - 1) * 100, 1)}%
+                        </div>
+                        <div className="text-xs text-monte-muted mt-0.5">
+                          由于变量间存在相关性，实际波动比独立假设高
+                          {formatNumber(currentSimulation.correlationAmplificationFactor, 2)} 倍。
+                          若忽略相关性，会低估真实风险。
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <HistogramChart sim={currentSimulation} />
 
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                   <SensitivityChart sim={currentSimulation} />
+                  {currentSimulation.correlationImpacts && currentSimulation.correlationImpacts.length > 0 ? (
+                    <div className="card">
+                      <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
+                        <Link2 className="w-5 h-5 text-monte-accent" />
+                        变量联动影响
+                      </h3>
+                      <div className="space-y-2.5 max-h-[280px] overflow-y-auto pr-1">
+                        {currentSimulation.correlationImpacts.map((pair, i) => (
+                          <div
+                            key={`${pair.variableIdA}-${pair.variableIdB}`}
+                            className={`p-3 rounded-lg border transition-colors ${
+                              pair.isStrong
+                                ? 'bg-monte-warn/10 border-monte-warn/30'
+                                : 'bg-monte-bg/50 border-monte-border/50'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between mb-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold flex-shrink-0 ${
+                                  i === 0 ? 'bg-monte-warn/20 text-monte-warn' :
+                                  i === 1 ? 'bg-slate-400/20 text-slate-300' :
+                                  'bg-monte-border text-monte-muted'
+                                }`}>
+                                  {i + 1}
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="text-sm font-medium text-white truncate">
+                                    {pair.variableNameA}
+                                    <span className="mx-1 text-monte-muted">↔</span>
+                                    {pair.variableNameB}
+                                  </div>
+                                </div>
+                              </div>
+                              <span
+                                className={`text-xs font-mono font-bold flex-shrink-0 ml-2 ${
+                                  pair.targetCorrelation >= 0 ? 'text-monte-safe' : 'text-monte-danger'
+                                }`}
+                              >
+                                {pair.targetCorrelation >= 0 ? '+' : ''}{formatNumber(pair.targetCorrelation, 2)}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between">
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs text-monte-muted">实际相关</span>
+                                <span className={`text-xs font-mono ${
+                                  pair.actualCorrelation >= 0 ? 'text-monte-safe/80' : 'text-monte-danger/80'
+                                }`}>
+                                  {pair.actualCorrelation >= 0 ? '+' : ''}{formatNumber(pair.actualCorrelation, 2)}
+                                </span>
+                              </div>
+                              <div className="text-right">
+                                <div className="text-xs text-monte-muted">联合贡献</div>
+                                <div className="text-sm font-bold font-mono text-monte-accent">
+                                  {formatNumber(pair.jointContribution, 1)}%
+                                </div>
+                              </div>
+                            </div>
+                            {pair.isStrong && (
+                              <div className="mt-2 text-xs text-monte-warn flex items-center gap-1">
+                                <AlertTriangle className="w-3 h-3" />
+                                强联动，注意不可低估组合风险
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                      <div className="mt-3 pt-3 border-t border-monte-border/50">
+                        <p className="text-xs text-monte-muted leading-relaxed">
+                          <Info className="w-3 h-3 inline mr-1 -mt-0.5" />
+                          联动变量会放大整体风险波动，正相关会叠加风险，负相关可对冲风险。
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="card">
+                      <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
+                        <Info className="w-5 h-5 text-monte-accent" />
+                        分位数详情
+                      </h3>
+                      <div className="space-y-3">
+                        {[
+                          { k: 'p5', label: '5% 分位数 (悲观)', color: 'text-monte-danger', desc: '95% 概率结果高于此值' },
+                          { k: 'p25', label: '25% 分位数 (保守)', color: 'text-monte-warn', desc: '75% 概率结果高于此值' },
+                          { k: 'p50', label: '50% 分位数 (中位)', color: 'text-monte-accent', desc: '最可能的中位数结果' },
+                          { k: 'p75', label: '75% 分位数 (乐观)', color: 'text-emerald-400', desc: '25% 概率结果高于此值' },
+                          { k: 'p95', label: '95% 分位数 (最佳)', color: 'text-monte-safe', desc: '5% 概率结果高于此值' },
+                        ].map((p: any) => (
+                          <div key={p.k} className="flex items-center justify-between p-3 rounded-lg bg-monte-bg/50 border border-monte-border/50">
+                            <div className="flex-1">
+                              <div className={`text-sm font-medium ${p.color}`}>{p.label}</div>
+                              <div className="text-xs text-monte-muted">{p.desc}</div>
+                            </div>
+                            <div className={`text-2xl font-bold font-mono ${p.color}`}>
+                              {formatNumber((currentSimulation.percentiles as any)[p.k])}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {currentSimulation.correlationImpacts && currentSimulation.correlationImpacts.length > 0 && (
                   <div className="card">
                     <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
                       <Info className="w-5 h-5 text-monte-accent" />
                       分位数详情
                     </h3>
-                    <div className="space-y-3">
+                    <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
                       {[
-                        { k: 'p5', label: '5% 分位数 (悲观)', color: 'text-monte-danger', desc: '95% 概率结果高于此值' },
-                        { k: 'p25', label: '25% 分位数 (保守)', color: 'text-monte-warn', desc: '75% 概率结果高于此值' },
-                        { k: 'p50', label: '50% 分位数 (中位)', color: 'text-monte-accent', desc: '最可能的中位数结果' },
-                        { k: 'p75', label: '75% 分位数 (乐观)', color: 'text-emerald-400', desc: '25% 概率结果高于此值' },
-                        { k: 'p95', label: '95% 分位数 (最佳)', color: 'text-monte-safe', desc: '5% 概率结果高于此值' },
+                        { k: 'p5', label: '5% 分位数', sub: '悲观', color: 'text-monte-danger' },
+                        { k: 'p25', label: '25% 分位数', sub: '保守', color: 'text-monte-warn' },
+                        { k: 'p50', label: '50% 分位数', sub: '中位', color: 'text-monte-accent' },
+                        { k: 'p75', label: '75% 分位数', sub: '乐观', color: 'text-emerald-400' },
+                        { k: 'p95', label: '95% 分位数', sub: '最佳', color: 'text-monte-safe' },
                       ].map((p: any) => (
-                        <div key={p.k} className="flex items-center justify-between p-3 rounded-lg bg-monte-bg/50 border border-monte-border/50">
-                          <div className="flex-1">
-                            <div className={`text-sm font-medium ${p.color}`}>{p.label}</div>
-                            <div className="text-xs text-monte-muted">{p.desc}</div>
-                          </div>
-                          <div className={`text-2xl font-bold font-mono ${p.color}`}>
+                        <div key={p.k} className="p-3 rounded-lg bg-monte-bg/50 border border-monte-border/50 text-center">
+                          <div className={`text-sm font-medium ${p.color} mb-0.5`}>{p.label}</div>
+                          <div className="text-xs text-monte-muted mb-2">{p.sub}</div>
+                          <div className={`text-xl font-bold font-mono ${p.color}`}>
                             {formatNumber((currentSimulation.percentiles as any)[p.k])}
                           </div>
                         </div>
                       ))}
                     </div>
                   </div>
-                </div>
+                )}
               </>
             )}
           </section>
@@ -643,6 +1101,102 @@ export default function ProjectDetail() {
                 </button>
                 <button type="submit" disabled={!varForm.name || typeof varForm.min !== 'number' || typeof varForm.max !== 'number' || typeof varForm.mostLikely !== 'number'} className="btn-primary flex-1">
                   添加变量
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {showCorrModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div className="card w-full max-w-md shadow-2xl relative">
+            <button onClick={() => { setShowCorrModal(false); setEditingCorrelation(null); }} className="absolute top-4 right-4 p-1.5 rounded-lg text-monte-muted hover:text-white hover:bg-monte-border transition-all">
+              <X className="w-4 h-4" />
+            </button>
+            <h2 className="text-xl font-bold text-white mb-5 flex items-center gap-2">
+              <Link2 className="w-5 h-5 text-monte-accent" />
+              {editingCorrelation ? '编辑相关性' : '添加变量相关性'}
+            </h2>
+            <form onSubmit={handleSaveCorrelation} className="space-y-5">
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="label">变量 A</label>
+                  <select
+                    value={corrForm.variableIdA}
+                    onChange={e => setCorrForm({ ...corrForm, variableIdA: e.target.value })}
+                    className="input"
+                    disabled={!!editingCorrelation}
+                  >
+                    {currentProject?.variables.map(v => (
+                      <option key={v.id} value={v.id}>{v.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="label">变量 B</label>
+                  <select
+                    value={corrForm.variableIdB}
+                    onChange={e => setCorrForm({ ...corrForm, variableIdB: e.target.value })}
+                    className="input"
+                    disabled={!!editingCorrelation}
+                  >
+                    {currentProject?.variables.map(v => (
+                      <option key={v.id} value={v.id}>{v.name}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-xl bg-monte-bg/50 border border-monte-border">
+                <div className="flex items-center justify-between mb-3">
+                  <label className="label !mb-0">相关系数</label>
+                  <span
+                    className={`text-lg font-mono font-bold ${
+                      corrForm.coefficient >= 0 ? 'text-monte-safe' : 'text-monte-danger'
+                    }`}
+                  >
+                    {corrForm.coefficient >= 0 ? '+' : ''}{formatNumber(corrForm.coefficient, 2)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-1}
+                  max={1}
+                  step={0.05}
+                  value={corrForm.coefficient}
+                  onChange={e => setCorrForm({ ...corrForm, coefficient: Number(e.target.value) })}
+                  className="w-full accent-monte-accent"
+                />
+                <div className="flex justify-between text-xs text-monte-muted mt-1">
+                  <span>-1.00<br /><span className="text-monte-danger">强负相关</span></span>
+                  <span>0.00<br />无相关</span>
+                  <span>+1.00<br /><span className="text-monte-safe">强正相关</span></span>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-lg bg-monte-accent/10 border border-monte-accent/30">
+                <p className="text-xs text-monte-muted leading-relaxed">
+                  <span className="text-monte-accent font-semibold">提示：</span>
+                  正相关表示两个变量倾向于同时增大或同时减小（如成本与工期常同时上升）；
+                  负相关表示一个增大时另一个倾向于减小。设置相关性可以避免低估联动风险。
+                </p>
+              </div>
+
+              <div className="flex gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => { setShowCorrModal(false); setEditingCorrelation(null); }}
+                  className="btn-secondary flex-1"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={corrForm.variableIdA === corrForm.variableIdB}
+                  className="btn-primary flex-1"
+                >
+                  {editingCorrelation ? '保存修改' : '添加相关性'}
                 </button>
               </div>
             </form>

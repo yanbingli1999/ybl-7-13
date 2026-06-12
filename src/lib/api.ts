@@ -2,6 +2,7 @@ import type {
   Project, ProjectWithVariables, Variable, SimulationResult, CompareRecord,
   CreateProjectDto, UpdateProjectDto, CreateVariableDto, UpdateVariableDto,
   RunSimulationDto, CreateCompareDto,
+  VariableCorrelation, CreateCorrelationDto, UpdateCorrelationDto,
 } from '../../shared/types.js';
 
 const API_BASE = '/api';
@@ -46,5 +47,13 @@ export const api = {
     create: (projectId: string, dto: CreateCompareDto) =>
       request<CompareRecord>(`/compare/project/${projectId}`, { method: 'POST', body: JSON.stringify(dto) }),
     remove: (id: string) => request<{ success: boolean }>(`/compare/${id}`, { method: 'DELETE' }),
+  },
+  correlations: {
+    listByProject: (projectId: string) => request<VariableCorrelation[]>(`/correlations/project/${projectId}`),
+    create: (projectId: string, dto: CreateCorrelationDto) =>
+      request<VariableCorrelation>(`/correlations/project/${projectId}`, { method: 'POST', body: JSON.stringify(dto) }),
+    update: (id: string, dto: UpdateCorrelationDto) =>
+      request<VariableCorrelation>(`/correlations/${id}`, { method: 'PUT', body: JSON.stringify(dto) }),
+    remove: (id: string) => request<{ success: boolean }>(`/correlations/${id}`, { method: 'DELETE' }),
   },
 };
