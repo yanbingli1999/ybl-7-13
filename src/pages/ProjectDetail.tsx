@@ -852,71 +852,149 @@ export default function ProjectDetail() {
                       <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
                         <Link2 className="w-5 h-5 text-monte-accent" />
                         变量联动影响
+                        <span className="text-xs font-normal text-monte-muted ml-auto">
+                          按「风险增量」排序
+                        </span>
                       </h3>
                       <div className="space-y-2.5 max-h-[280px] overflow-y-auto pr-1">
-                        {currentSimulation.correlationImpacts.map((pair, i) => (
-                          <div
-                            key={`${pair.variableIdA}-${pair.variableIdB}`}
-                            className={`p-3 rounded-lg border transition-colors ${
-                              pair.isStrong
-                                ? 'bg-monte-warn/10 border-monte-warn/30'
-                                : 'bg-monte-bg/50 border-monte-border/50'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between mb-2">
-                              <div className="flex items-center gap-2 min-w-0">
-                                <span className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold flex-shrink-0 ${
-                                  i === 0 ? 'bg-monte-warn/20 text-monte-warn' :
-                                  i === 1 ? 'bg-slate-400/20 text-slate-300' :
-                                  'bg-monte-border text-monte-muted'
-                                }`}>
-                                  {i + 1}
-                                </span>
-                                <div className="min-w-0">
-                                  <div className="text-sm font-medium text-white truncate">
-                                    {pair.variableNameA}
-                                    <span className="mx-1 text-monte-muted">↔</span>
-                                    {pair.variableNameB}
+                        {currentSimulation.correlationImpacts.map((pair, i) => {
+                          const topBadge = i === 0 ? 'bg-monte-warn/20 text-monte-warn' :
+                                           i === 1 ? 'bg-slate-400/20 text-slate-300' :
+                                           'bg-monte-border text-monte-muted';
+                          const badgeClass = pair.isAmplifying
+                            ? 'bg-monte-warn/10 border-monte-warn/30'
+                            : pair.synergyRiskPercent < -1
+                            ? 'bg-monte-safe/10 border-monte-safe/30'
+                            : 'bg-monte-bg/50 border-monte-border/50';
+                          const synergyAbs = Math.abs(pair.synergyRiskPercent);
+                          return (
+                            <div
+                              key={`${pair.variableIdA}-${pair.variableIdB}`}
+                              className={`p-3 rounded-lg border transition-colors ${badgeClass}`}
+                            >
+                              <div className="flex items-center justify-between mb-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold flex-shrink-0 ${topBadge}`}>
+                                    {i + 1}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <div className="text-sm font-medium text-white truncate">
+                                      {pair.variableNameA}
+                                      <span className="mx-1 text-monte-muted">↔</span>
+                                      {pair.variableNameB}
+                                    </div>
                                   </div>
                                 </div>
-                              </div>
-                              <span
-                                className={`text-xs font-mono font-bold flex-shrink-0 ml-2 ${
-                                  pair.targetCorrelation >= 0 ? 'text-monte-safe' : 'text-monte-danger'
-                                }`}
-                              >
-                                {pair.targetCorrelation >= 0 ? '+' : ''}{formatNumber(pair.targetCorrelation, 2)}
-                              </span>
-                            </div>
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-2">
-                                <span className="text-xs text-monte-muted">实际相关</span>
-                                <span className={`text-xs font-mono ${
-                                  pair.actualCorrelation >= 0 ? 'text-monte-safe/80' : 'text-monte-danger/80'
-                                }`}>
-                                  {pair.actualCorrelation >= 0 ? '+' : ''}{formatNumber(pair.actualCorrelation, 2)}
-                                </span>
-                              </div>
-                              <div className="text-right">
-                                <div className="text-xs text-monte-muted">联合贡献</div>
-                                <div className="text-sm font-bold font-mono text-monte-accent">
-                                  {formatNumber(pair.jointContribution, 1)}%
+                                <div className="flex items-center gap-2 flex-shrink-0 ml-2">
+                                  {pair.targetCorrelation >= 0 ? (
+                                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-monte-safe/15 text-monte-safe border border-monte-safe/30">
+                                      +{formatNumber(pair.targetCorrelation, 2)}
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-monte-danger/15 text-monte-danger border border-monte-danger/30">
+                                      {formatNumber(pair.targetCorrelation, 2)}
+                                    </span>
+                                  )}
                                 </div>
                               </div>
-                            </div>
-                            {pair.isStrong && (
-                              <div className="mt-2 text-xs text-monte-warn flex items-center gap-1">
-                                <AlertTriangle className="w-3 h-3" />
-                                强联动，注意不可低估组合风险
+
+                              <div className="mb-2">
+                                <div className="flex items-center justify-between mb-1">
+                                  <span className="text-xs text-monte-muted">Spearman 秩相关（实际）</span>
+                                  <span className={`text-xs font-mono ${
+                                    pair.actualSpearman >= 0 ? 'text-monte-safe/90' : 'text-monte-danger/90'
+                                  }`}>
+                                    {pair.actualSpearman >= 0 ? '+' : ''}{formatNumber(pair.actualSpearman, 2)}
+                                    <span className="text-monte-muted mx-1">/</span>
+                                    <span className={pair.actualPearson >= 0 ? 'text-monte-safe/60' : 'text-monte-danger/60'}>
+                                      {pair.actualPearson >= 0 ? '+' : ''}{formatNumber(pair.actualPearson, 2)}
+                                    </span>
+                                    <span className="text-[10px] text-monte-muted ml-0.5">P</span>
+                                  </span>
+                                </div>
                               </div>
-                            )}
-                          </div>
-                        ))}
+
+                              <div className="bg-monte-bg/40 rounded-md p-2">
+                                <div className="flex items-center justify-between mb-1">
+                                  <span className="text-xs text-monte-muted">
+                                    {pair.isAmplifying ? '协同风险增量（风险放大）' :
+                                     pair.synergyRiskPercent < -1 ? '对冲风险减量（风险降低）' :
+                                     '影响可忽略'}
+                                  </span>
+                                  <div className="flex items-center gap-1">
+                                    <span className={`text-sm font-bold font-mono ${
+                                      pair.isAmplifying ? 'text-monte-warn' :
+                                      pair.synergyRiskPercent < -1 ? 'text-monte-safe' :
+                                      'text-monte-muted'
+                                    }`}>
+                                      {pair.synergyRiskPercent > 0 ? '+' : ''}{formatNumber(pair.synergyRiskPercent, 1)}%
+                                    </span>
+                                    {pair.isAmplifying && (
+                                      <AlertTriangle className="w-3 h-3 text-monte-warn" />
+                                    )}
+                                    {pair.synergyRiskPercent < -1 && (
+                                      <TrendingUp className="w-3 h-3 text-monte-safe" />
+                                    )}
+                                  </div>
+                                </div>
+                                <div className="h-1.5 bg-monte-bg rounded-full overflow-hidden flex">
+                                  {pair.synergyRiskPercent >= 0 ? (
+                                    <div
+                                      className="h-full bg-monte-warn"
+                                      style={{
+                                        width: `${Math.min(100, synergyAbs)}%`,
+                                        marginLeft: '50%',
+                                      }}
+                                    />
+                                  ) : (
+                                    <div
+                                      className="h-full bg-monte-safe ml-auto"
+                                      style={{
+                                        width: `${Math.min(50, synergyAbs)}%`,
+                                        marginRight: '50%',
+                                      }}
+                                    />
+                                  )}
+                                </div>
+                                <div className="flex justify-between text-[10px] text-monte-muted mt-0.5">
+                                  <span>对冲</span>
+                                  <span>无影响</span>
+                                  <span>放大</span>
+                                </div>
+                              </div>
+
+                              {(pair.isStrong || pair.isAmplifying) && (
+                                <div className="mt-2 text-xs flex items-center gap-1">
+                                  {pair.isAmplifying ? (
+                                    <>
+                                      <AlertTriangle className="w-3 h-3 text-monte-warn" />
+                                      <span className="text-monte-warn">
+                                        正相关叠加风险，切勿误判为独立风险各自计算，联合波动会显著放大总风险
+                                      </span>
+                                    </>
+                                  ) : pair.synergyRiskPercent < -1 ? (
+                                    <>
+                                      <Info className="w-3 h-3 text-monte-safe" />
+                                      <span className="text-monte-safe">
+                                        负相关对冲风险，组合波动低于独立假设
+                                      </span>
+                                    </>
+                                  ) : null}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
-                      <div className="mt-3 pt-3 border-t border-monte-border/50">
+                      <div className="mt-3 pt-3 border-t border-monte-border/50 space-y-1">
                         <p className="text-xs text-monte-muted leading-relaxed">
                           <Info className="w-3 h-3 inline mr-1 -mt-0.5" />
-                          联动变量会放大整体风险波动，正相关会叠加风险，负相关可对冲风险。
+                          <span className="text-monte-accent font-semibold">风险增量</span>：该相关性使两变量联合波动率超出「独立假设」的幅度，
+                          正值表示风险被放大（如成本与工期同涨），负值表示风险被对冲。
+                        </p>
+                        <p className="text-xs text-monte-muted leading-relaxed">
+                          <span className="text-monte-muted">Spearman/P：</span>实际抽样的秩相关系数与皮尔逊系数，
+                          ±0.9 以上的极端值使用秩映射以保证口径一致。
                         </p>
                       </div>
                     </div>

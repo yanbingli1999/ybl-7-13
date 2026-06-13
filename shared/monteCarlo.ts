@@ -103,12 +103,20 @@ export function choleskyDecomposition(matrix: number[][]): number[][] | null {
   return L;
 }
 
+export const MAX_SAFE_CORRELATION = 0.99;
+export const MIN_SAFE_CORRELATION = -0.99;
+
+export function clampCorrelation(rho: number): number {
+  return Math.max(MIN_SAFE_CORRELATION, Math.min(MAX_SAFE_CORRELATION, rho));
+}
+
 export function buildCorrelationMatrix(
   variables: Variable[],
   correlations: VariableCorrelation[]
-): number[][] {
+): { matrix: number[][]; effectiveCoefficients: Map<string, number> } {
   const n = variables.length;
   const matrix: number[][] = Array.from({ length: n }, () => new Array(n).fill(0));
+  const effectiveCoefficients = new Map<string, number>();
 
   const varIndexMap = new Map<string, number>();
   variables.forEach((v, i) => varIndexMap.set(v.id, i));
@@ -121,13 +129,15 @@ export function buildCorrelationMatrix(
     const i = varIndexMap.get(corr.variableIdA);
     const j = varIndexMap.get(corr.variableIdB);
     if (i !== undefined && j !== undefined) {
-      const rho = Math.max(-0.95, Math.min(0.95, corr.coefficient));
+      const rho = clampCorrelation(corr.coefficient);
       matrix[i][j] = rho;
       matrix[j][i] = rho;
+      const pairKey = [corr.variableIdA, corr.variableIdB].sort().join('|');
+      effectiveCoefficients.set(pairKey, rho);
     }
   }
 
-  return matrix;
+  return { matrix, effectiveCoefficients };
 }
 
 export function makeMatrixPositiveDefinite(matrix: number[][]): number[][] {
@@ -191,35 +201,81 @@ export function generateCorrelatedTriangularSamples(
   variables: Variable[],
   correlations: VariableCorrelation[],
   nSamples: number
-): Record<string, number[]> {
+): { samples: Record<string, number[]>; effectiveRhos: Map<string, number> } {
   const n = variables.length;
-  const result: Record<string, number[]> = {};
+  const samples: Record<string, number[]> = {};
   variables.forEach(v => {
-    result[v.id] = new Array(nSamples);
+    samples[v.id] = new Array(nSamples);
   });
 
-  if (n === 0) return result;
+  const effectiveRhos = new Map<string, number>();
+
+  if (n === 0) return { samples, effectiveRhos };
 
   if (n === 1 || correlations.length === 0) {
     for (let i = 0; i < nSamples; i++) {
       for (const v of variables) {
-        result[v.id][i] = sampleTriangular(v.min, v.mostLikely, v.max);
+        samples[v.id][i] = sampleTriangular(v.min, v.mostLikely, v.max);
       }
     }
-    return result;
+    return { samples, effectiveRhos };
   }
 
-  let corrMatrix = buildCorrelationMatrix(variables, correlations);
-  corrMatrix = makeMatrixPositiveDefinite(corrMatrix);
+  const extremePairs = new Map<string, number>();
+  const regularCorrelations: VariableCorrelation[] = [];
+  const THRESHOLD = 0.9;
 
-  const L = choleskyDecomposition(corrMatrix);
+  for (const corr of correlations) {
+    const pairKey = [corr.variableIdA, corr.variableIdB].sort().join('|');
+    const absRho = Math.abs(corr.coefficient);
+    if (absRho >= THRESHOLD) {
+      extremePairs.set(pairKey, corr.coefficient > 0 ? 1 : -1);
+      effectiveRhos.set(pairKey, corr.coefficient > 0 ? 1 : -1);
+    } else {
+      regularCorrelations.push(corr);
+    }
+  }
+
+  if (extremePairs.size === 0 || n === 2) {
+    if (extremePairs.size === 1 && n === 2) {
+      const [vA, vB] = variables;
+      const sign = extremePairs.values().next().value;
+      for (let i = 0; i < nSamples; i++) {
+        const u = Math.random();
+        samples[vA.id][i] = triangularInverseCDF(u, vA.min, vA.mostLikely, vA.max);
+        const uB = sign > 0 ? u : 1 - u;
+        samples[vB.id][i] = triangularInverseCDF(uB, vB.min, vB.mostLikely, vB.max);
+      }
+      return { samples, effectiveRhos };
+    }
+  }
+
+  const allCorrelationsForMatrix: VariableCorrelation[] = regularCorrelations.concat(
+    correlations.map(c => {
+      const pairKey = [c.variableIdA, c.variableIdB].sort().join('|');
+      if (extremePairs.has(pairKey)) {
+        return { ...c, coefficient: clampCorrelation(c.coefficient) };
+      }
+      return c;
+    })
+  );
+
+  const { matrix, effectiveCoefficients } = buildCorrelationMatrix(variables, allCorrelationsForMatrix);
+  effectiveCoefficients.forEach((v, k) => {
+    if (!effectiveRhos.has(k)) {
+      effectiveRhos.set(k, v);
+    }
+  });
+
+  const pdMatrix = makeMatrixPositiveDefinite(matrix);
+  const L = choleskyDecomposition(pdMatrix);
   if (!L) {
     for (let i = 0; i < nSamples; i++) {
       for (const v of variables) {
-        result[v.id][i] = sampleTriangular(v.min, v.mostLikely, v.max);
+        samples[v.id][i] = sampleTriangular(v.min, v.mostLikely, v.max);
       }
     }
-    return result;
+    return { samples, effectiveRhos };
   }
 
   const normalSamples = generateMultivariateNormalSamples(L, nSamples);
@@ -229,11 +285,40 @@ export function generateCorrelatedTriangularSamples(
     for (let j = 0; j < n; j++) {
       const u = normalCDF(normalSample[j]);
       const v = variables[j];
-      result[v.id][i] = triangularInverseCDF(u, v.min, v.mostLikely, v.max);
+      samples[v.id][i] = triangularInverseCDF(u, v.min, v.mostLikely, v.max);
     }
   }
 
-  return result;
+  const varIdToIdx = new Map<string, number>();
+  variables.forEach((v, i) => varIdToIdx.set(v.id, i));
+
+  for (const [pairKey, sign] of extremePairs) {
+    const [idA, idB] = pairKey.split('|');
+    const idxA = varIdToIdx.get(idA);
+    const idxB = varIdToIdx.get(idB);
+    if (idxA === undefined || idxB === undefined) continue;
+
+    const ranksA = rankArray(samples[idA]);
+    const ranksB = rankArray(samples[idB]);
+    const paired: Array<{ rA: number; rB: number; idx: number }> = [];
+    for (let i = 0; i < nSamples; i++) {
+      paired.push({ rA: ranksA[i], rB: ranksB[i], idx: i });
+    }
+    paired.sort((a, b) => a.rA - b.rA);
+
+    const sortB = [...paired].sort((a, b) => sign > 0 ? a.rB - b.rB : b.rB - a.rB);
+
+    const reordered: number[] = new Array(nSamples);
+    for (let i = 0; i < nSamples; i++) {
+      reordered[paired[i].idx] = samples[idB][sortB[i].idx];
+    }
+
+    for (let i = 0; i < nSamples; i++) {
+      samples[idB][i] = reordered[i];
+    }
+  }
+
+  return { samples, effectiveRhos };
 }
 
 export function calcMean(arr: number[]): number {
@@ -337,6 +422,30 @@ export function calcPearsonCorrelation(x: number[], y: number[]): number {
   return num / Math.sqrt(denomX * denomY);
 }
 
+export function rankArray(arr: number[]): number[] {
+  const n = arr.length;
+  const indexed = arr.map((v, i) => ({ v, i }));
+  indexed.sort((a, b) => a.v - b.v);
+  const ranks = new Array(n);
+
+  let i = 0;
+  while (i < n) {
+    let j = i;
+    while (j + 1 < n && indexed[j + 1].v === indexed[i].v) j++;
+    const avgRank = (i + j) / 2 + 1;
+    for (let k = i; k <= j; k++) {
+      ranks[indexed[k].i] = avgRank;
+    }
+    i = j + 1;
+  }
+
+  return ranks;
+}
+
+export function calcSpearmanCorrelation(x: number[], y: number[]): number {
+  return calcPearsonCorrelation(rankArray(x), rankArray(y));
+}
+
 export function calcSensitivity(
   variables: Variable[],
   variableSamples: Record<string, number[]>,
@@ -373,23 +482,43 @@ export function calcCorrelationImpacts(
   if (correlations.length === 0) return [];
 
   const varMap = new Map(variables.map(v => [v.id, v]));
+  const nSamples = results.length;
+  const totalVariance = calcStdDev(results, calcMean(results));
+  const totalVarSq = totalVariance * totalVariance;
 
   const impacts: CorrelationPairImpact[] = correlations.map(corr => {
     const samplesA = variableSamples[corr.variableIdA] || [];
     const samplesB = variableSamples[corr.variableIdB] || [];
-    const actualCorr = calcPearsonCorrelation(samplesA, samplesB);
+
+    const actualSpearman = calcSpearmanCorrelation(samplesA, samplesB);
+    const actualPearson = calcPearsonCorrelation(samplesA, samplesB);
 
     const varA = varMap.get(corr.variableIdA);
     const varB = varMap.get(corr.variableIdB);
+    const wA = varA?.weight || 0;
+    const wB = varB?.weight || 0;
 
-    const weightedA = samplesA.map(s => s * (varA?.weight || 0));
-    const weightedB = samplesB.map(s => s * (varB?.weight || 0));
+    const meanA = calcMean(samplesA);
+    const meanB = calcMean(samplesB);
 
-    const jointEffect = weightedA.map((a, i) => a + weightedB[i]);
-    const jointCorr = calcPearsonCorrelation(jointEffect, results);
+    let sumIndepVar = 0;
+    let sumJointVar = 0;
+    for (let i = 0; i < nSamples; i++) {
+      const dA = (samplesA[i] - meanA) * wA;
+      const dB = (samplesB[i] - meanB) * wB;
+      sumIndepVar += dA * dA + dB * dB;
+      sumJointVar += (dA + dB) * (dA + dB);
+    }
+    const independentVariance = sumIndepVar / nSamples;
+    const jointVariance = sumJointVar / nSamples;
+    const synergyRiskDelta = Math.sqrt(Math.max(0, jointVariance)) - Math.sqrt(Math.max(0, independentVariance));
+    const synergyRiskPercent = totalVarSq > 0
+      ? ((jointVariance - independentVariance) / totalVarSq) * 100
+      : 0;
 
     const absTarget = Math.abs(corr.coefficient);
     const isStrong = absTarget >= 0.5;
+    const isAmplifying = jointVariance > independentVariance;
 
     return {
       variableIdA: corr.variableIdA,
@@ -397,13 +526,18 @@ export function calcCorrelationImpacts(
       variableNameA: varA?.name || corr.variableIdA,
       variableNameB: varB?.name || corr.variableIdB,
       targetCorrelation: corr.coefficient,
-      actualCorrelation: actualCorr,
-      jointContribution: Math.abs(jointCorr) * 100,
+      actualSpearman,
+      actualPearson,
+      synergyRiskDelta,
+      synergyRiskPercent,
+      isAmplifying,
       isStrong,
+      independentVariance,
+      jointVariance,
     };
   });
 
-  impacts.sort((a, b) => b.jointContribution - a.jointContribution);
+  impacts.sort((a, b) => b.synergyRiskPercent - a.synergyRiskPercent);
   return impacts;
 }
 
@@ -431,7 +565,7 @@ export function runMonteCarloSimulation(
 ): SimulationResult {
   const { iterations, threshold, runName, correlations = [] } = options;
 
-  const variableSamples = generateCorrelatedTriangularSamples(variables, correlations, iterations);
+  const { samples: variableSamples } = generateCorrelatedTriangularSamples(variables, correlations, iterations);
 
   const results = new Array(iterations);
 
@@ -444,6 +578,16 @@ export function runMonteCarloSimulation(
     results[i] = iterResult;
   }
 
+  const indepResults = new Array(iterations);
+  for (let i = 0; i < iterations; i++) {
+    let iterResult = 0;
+    for (const v of variables) {
+      const sample = sampleTriangular(v.min, v.mostLikely, v.max);
+      iterResult += sample * v.weight;
+    }
+    indepResults[i] = iterResult;
+  }
+
   const sortedResults = [...results].sort((a, b) => a - b);
   const mean = calcMean(results);
   const median = calcMedian(sortedResults);
@@ -454,7 +598,7 @@ export function runMonteCarloSimulation(
   const histogram = buildHistogram(results);
   const sensitivity = calcSensitivity(variables, variableSamples, results);
   const correlationImpacts = calcCorrelationImpacts(variables, correlations, variableSamples, results);
-  const independentStdDev = calcIndependentStdDev(variables);
+  const independentStdDev = calcStdDev(indepResults, calcMean(indepResults));
   const correlationAmplificationFactor = independentStdDev > 0 ? stdDev / independentStdDev : 1;
 
   return {

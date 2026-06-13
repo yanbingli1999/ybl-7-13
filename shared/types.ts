@@ -71,9 +71,14 @@ export interface CorrelationPairImpact {
   variableNameA: string;
   variableNameB: string;
   targetCorrelation: number;
-  actualCorrelation: number;
-  jointContribution: number;
+  actualSpearman: number;
+  actualPearson: number;
+  synergyRiskDelta: number;
+  synergyRiskPercent: number;
+  isAmplifying: boolean;
   isStrong: boolean;
+  independentVariance: number;
+  jointVariance: number;
 }
 
 export interface SimulationResult {
